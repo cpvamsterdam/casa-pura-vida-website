@@ -838,11 +838,11 @@ html:not(.no-arrows) main > section:not(.hero):not(:last-of-type){padding-bottom
 #facts .spec-item .ico{margin:0 0 12px; line-height:0;} #facts .spec-item .ico svg{width:42px; height:42px; color:var(--canal);} html[data-sico="accent"] #facts .spec-item .ico svg{color:var(--accent2);}
 .spec-t{font-size:19px; font-weight:600; line-height:1.25; color:var(--canal-deep); text-wrap:balance;} .spec-d{font-size:16px; line-height:1.4; color:var(--ink-soft); margin-top:5px; max-width:23ch; text-wrap:balance;}
 /* every window made of squares: one bold frame in the main colour, the same line around and between the squares */
-html[data-sframe="main"] #facts .spec-strip, html[data-sframe="main"] .size-band{--ln:var(--sline,6px); gap:var(--ln); padding:var(--ln); border:0; background:var(--canal);}
+html[data-sframe="main"] #facts .spec-strip, html[data-sframe="main"] .size-band{--ln:var(--sline,4.8px); gap:var(--ln); padding:0; border:var(--ln) solid var(--canal); background:var(--canal); overflow:hidden; border-radius:var(--srad,28px) !important;}
 @media (max-width:880px){ html #facts .spec-item, html[data-sframe] #facts .spec-item{padding:24px 11px 22px;} .spec-t{font-size:18.5px;} .spec-d{font-size:16px;} #facts .spec-strip.spec-2{margin-top:16px;} }
 /* ===== where the guest chooses: bold frame in the main colour ===== */
-html .pick-bar{--ln:calc(var(--sline,6px)*.7); gap:var(--ln); padding:var(--ln); border:0; background:var(--canal); overflow:hidden;}
-html .pick-bar .pick-field{gap:6px; padding:16px 16px 17px; border-radius:calc(7px*var(--r,1)); background:#fff;} .pick-field + .pick-field::before, .pick-guests::before{display:none;}
+html .pick-bar{--ln:calc(var(--sline,4.8px)*.7); gap:var(--ln); padding:0; border:var(--ln) solid var(--canal); background:var(--canal); overflow:hidden; border-radius:var(--srad,28px);}
+html .pick-bar .pick-field{gap:6px; padding:16px 18px 17px; border-radius:0; background:#fff;} .pick-field + .pick-field::before, .pick-guests::before{display:none;}
 .pick-bar .pick-label{display:flex; align-items:center; gap:7px; font-size:16.5px; font-weight:600; color:var(--canal-deep);}
 .pick-bar .pick-label::before{content:''; flex:none; width:20px; height:20px; background:var(--accent2); -webkit-mask:var(--pi) center/contain no-repeat; mask:var(--pi) center/contain no-repeat;}
 #pickIn, #pickOut{--pi:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='5' width='18' height='16' rx='3'/%3E%3Cpath d='M3 10h18M8 2.5v5M16 2.5v5'/%3E%3C/svg%3E");}
@@ -927,7 +927,7 @@ html.a11y-reduce-motion .slide-txt{color:#fff; background:none;} @media (prefers
 #successModal.open{display:grid; place-items:center;} #successModal .success-panel{margin:16px; width:min(460px,calc(100% - 32px)); box-sizing:border-box;} #confettiCanvas{position:fixed; inset:0; width:100%; height:100%; pointer-events:none; z-index:2;}
 
 /* the house in numbers uses the same squares */
-html[data-sframe="main"] .size-band{border-radius:calc(16px*var(--r,1));} html[data-sframe="main"] .size-band > *{margin:0; padding:18px 14px; border:0; background:#fff; text-align:center;}
+html[data-sframe="main"] .size-band > *{margin:0; padding:18px 14px; border:0; background:#fff; text-align:center;}
 /* ===== opening screen ===== */
 /* the three opening lines share the logo's font in English and Spanish */
 html[dir="ltr"] body .hero .hero-text p.lede{font-family:'Poiret One','Varela Round',sans-serif !important; -webkit-text-stroke:.45px currentColor; letter-spacing:.01em;}
@@ -952,7 +952,7 @@ window.LOOK_DEF = {
   fh:'Rubik', fb:'Rubik', fl:'Montserrat', hw:500, hs:1, zoom:1, r:1, g:1, photo:'round',
   btn:'circle', bfill:'main', bicon:'none', br:28, bh:56, bf:17, bp:28, bw:500, bshadow:'none',
   hdr:'white', hlg:1, hpad:1, burger:'accent', float:'all', fshape:'tab', fcolor:'white',
-  hbg:'video', hpos:'side', hdark:36, hh:100, hlogo:1, hlift:17, hliftd:11, arrow:'double', arrowc:'main', mshape:'leaf', dz:1, hside:'left', hbtnsd:'row', sframe:'main', sline:6, htxta:'center', pframe:'main', sico:'accent', htxtd:.95, hbtns:'stack',
+  hbg:'video', hpos:'side', hdark:36, hh:100, hlogo:1, hlift:17, hliftd:11, arrow:'double', arrowc:'main', mshape:'leaf', dz:1, hside:'left', hbtnsd:'row', sframe:'main', sline:4.8, srad:28, htxta:'center', pframe:'main', sico:'accent', htxtd:.95, hbtns:'stack',
   cshape:'square', cgrid:'clean', cbooked:'strike', cmonths:2, cday:50, cnum:18, cband:20, ccolor:'main', week:0,
   canim:'house', cbg:'dark', cdur:2.4,
   rlay:'side', rcard:'tint', rtot:42,
@@ -994,7 +994,7 @@ window.LOOK_DEF = Object.assign({}, window.LOOK_BASE, {"main": "#254350", "accen
     v('--br', L.br+'px'); v('--bh', L.bh+'px'); v('--bhx', L.bh+'px'); v('--bf', L.bf+'px'); v('--bp', L.bp+'px'); v('--bw', L.bw); v('--bsh', {none:'none', soft:'0 8px 22px -8px rgba(15,30,36,.5)', hard:`4px 4px 0 ${L.accent === F[0] ? L.deep : L.accent}`}[L.bshadow]);
     v('--hero-img', `url("${new URL('assets/photos/'+PHOTO[L.hbg]+'.jpg', document.baseURI).href}")`); v('--hdark', L.hdark/100); v('--hicon', L.hpos === 'card' ? L.main : lum(L.accent) < .3 ? '#FFFFFF' : L.accent); v('--hh', L.hh); v('--hlift', L.hlift); v('--hliftd', L.hliftd); v('--htxtd', L.htxtd); v('--hlogo', L.hlogo);
     v('--cday', L.cday+'px'); v('--cnum', L.cnum+'px'); v('--cband', L.cband+'%'); const ce = {main:L.main, accent:L.accent, deep:L.deep}[L.ccolor]; v('--cedge', ce); v('--cbandc', ce); v('--cedget', on(ce, L.deep));
-    v('--cdur', L.cdur+'s'); v('--rtot', L.rtot+'px'); v('--sline', L.sline+'px');
+    v('--cdur', L.cdur+'s'); v('--rtot', L.rtot+'px'); v('--sline', L.sline+'px'); v('--srad', L.srad+'px');
     ['htxta','hside','hbtnsd','sframe','pframe','sico','mshape','arrow','arrowc','hbtns','burger','photo','btn','bfill','bicon','hdr','float','fshape','fcolor','hbg','hpos','cshape','cgrid','cbooked','cmonths','canim','cbg','rlay','rcard','house','tabs','band'].forEach(k => R.dataset[k] = L[k]);
     TOGGLES.forEach(k => R.classList.toggle('no-'+k, L.off.includes(k)));
     if(window.lookReady) window.lookDom();
