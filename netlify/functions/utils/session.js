@@ -38,7 +38,7 @@ function verifySessionToken(token) {
     return null;
   }
 
-  if (!payload.exp || Date.now() > payload.exp) return null; // expired
+  if (!payload || !payload.exp || Date.now() > payload.exp) return null; // expired
   return payload;
 }
 
@@ -47,7 +47,11 @@ function getCookie(cookieHeader, name) {
   if (!cookieHeader) return null;
   const match = cookieHeader.split(';').map(c => c.trim()).find(c => c.startsWith(name + '='));
   if (!match) return null;
-  return decodeURIComponent(match.split('=').slice(1).join('='));
+  try {
+    return decodeURIComponent(match.split('=').slice(1).join('='));
+  } catch (e) {
+    return null;
+  }
 }
 
 function buildSetCookieHeader(name, value, maxAgeSeconds) {

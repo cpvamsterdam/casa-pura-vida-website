@@ -1,0 +1,6 @@
+User-agent: *
+Disallow: /admin/
+Disallow: /chat-reply.html
+Disallow: /review.html
+
+Sitemap: https://casapuravidanl.com/sitemap.xml

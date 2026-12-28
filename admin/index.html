@@ -3,11 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="same-origin">
 <title>Admin — Casa Pura Vida</title>
 <style>
   :root{
     --white:#ffffff; --off-white:#FAFAF9; --ink:#1A1D1F; --ink-soft:#54595E;
-    --canal:#2F6B73; --canal-deep:#1E4A50; --canal-tint:#EAF3F2; --brass:#B8935A;
+    --canal:#254350; --canal-deep:#1B3843; --canal-tint:#E6EDEE; --brass:#B8741F;
     --line:#E7E5E1; --radius:14px; --danger:#B3261E;
   }
   *{box-sizing:border-box;}
@@ -410,7 +412,9 @@ function renderSeasons() {
   (bookingData.holidayDates || []).forEach((s, i) => {
     const div = document.createElement('div');
     div.className = 'season-item';
-    div.innerHTML = `<span>${s.label ? s.label + ' - ' : ''}${s.start} → ${s.end}: €${s.priceEUR}/night</span>`;
+    const line = document.createElement('span');
+    line.textContent = `${s.label ? s.label + ' - ' : ''}${s.start} → ${s.end}: €${s.priceEUR}/night`;
+    div.appendChild(line);
     const btn = document.createElement('button');
     btn.textContent = 'Remove';
     btn.addEventListener('click', () => { bookingData.holidayDates.splice(i, 1); renderSeasons(); });
@@ -670,15 +674,15 @@ function escapeHtmlAdmin(str){
 }
 
 function reviewCardHtml(r, showActions){
-  const photosHtml = (r.photos || []).map(p => `<img src="${p}">`).join('');
+  const photosHtml = (r.photos || []).map(p => `<img src="${escAttr(p)}" alt="Guest photo" loading="lazy">`).join('');
   let actionsHtml = '';
   if(showActions === 'pending'){
     actionsHtml = `<div class="rc-actions">
-      <button class="rc-approve" data-id="${r.id}" data-action="approved">Approve</button>
-      <button class="rc-reject" data-id="${r.id}" data-action="rejected">Reject</button>
+      <button class="rc-approve" data-id="${escAttr(r.id)}" data-action="approved">Approve</button>
+      <button class="rc-reject" data-id="${escAttr(r.id)}" data-action="rejected">Reject</button>
     </div>`;
   } else if(showActions === 'approved'){
-    actionsHtml = `<div class="rc-actions"><button class="rc-delete" data-id="${r.id}">Remove from site</button></div>`;
+    actionsHtml = `<div class="rc-actions"><button class="rc-delete" data-id="${escAttr(r.id)}">Remove from site</button></div>`;
   }
   return `<div class="review-card">
     <div class="rc-top"><span class="rc-name">${escapeHtmlAdmin(r.name)}</span><span class="rc-country">${escapeHtmlAdmin(r.country)}</span></div>

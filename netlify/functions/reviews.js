@@ -1,86 +1,74 @@
-const { getJSON, setJSON } = require('./utils/storage');
-const { requireSession } = require('./utils/auth-guard');
+// Guest reviews.
+//   GET                 -> everyone: approved reviews. Admin: all reviews and links.
+//   GET ?photo=id&n=0   -> one photo, as a picture the browser can keep
+//   POST                -> admin: make a review link, approve, reject, delete
 const crypto = require('crypto');
+const { getJSON, updateJSON, deleteKey } = require('./utils/storage');
+const { requireSession } = require('./utils/auth-guard');
+const { reply, readBody, safely } = require('./utils/http');
+const { parsePhoto } = require('./utils/photo');
 
-const DEFAULT_DATA = {
-  tokens: [],   // [{ token, createdAt, used }]
-  reviews: [],  // [{ id, token, name, country, ratings:{cleanliness,location,value,communication,accuracy}, comment, photoCount, status, submittedAt }]
-};
+const KEY = 'reviews-data';
+const EMPTY = { tokens: [], reviews: [] };
+const isId = (v) => typeof v === 'string' && /^[A-Za-z0-9-]{1,60}$/.test(v);
+const photoLinks = (r) => Array.from({ length: isId(r.id) ? Math.min(Number(r.photoCount) || 0, 4) : 0 }, (_, n) => `/.netlify/functions/reviews?photo=${r.id}&n=${n}`);
 
-function genToken() {
-  return crypto.randomBytes(12).toString('hex');
+async function photo(data, id, n, session) {
+  const review = isId(id) && data.reviews.find((r) => r.id === id);
+  if (!review || (review.status !== 'approved' && !session)) return reply(404, { error: 'Not found.' });
+  const image = parsePhoto((await getJSON(`review-photos:${id}`, []))[Number(n)]);
+  if (!image) return reply(404, { error: 'Not found.' });
+  return {
+    statusCode: 200,
+    headers: { 'Content-Type': image.type, 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline', 'Cache-Control': review.status === 'approved' ? 'public, max-age=86400' : 'no-store' },
+    body: image.base64,
+    isBase64Encoded: true,
+  };
 }
 
-exports.handler = async (event) => {
+exports.handler = safely(async (event) => {
   const session = requireSession(event);
 
   if (event.httpMethod === 'GET') {
-    const data = await getJSON('reviews-data', DEFAULT_DATA);
-
-    // Public: only approved reviews, with their photos attached.
-    if (!session) {
-      const approved = data.reviews.filter(r => r.status === 'approved');
-      const withPhotos = [];
-      for (const r of approved) {
-        const photos = await getJSON(`review-photos:${r.id}`, []);
-        const { photoCount, ...rest } = r;
-        withPhotos.push({ ...rest, photos });
-      }
-      return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reviews: withPhotos }) };
-    }
-
-    // Admin: everything, including pending/rejected, plus their photos for moderation.
-    const allWithPhotos = [];
-    for (const r of data.reviews) {
-      const photos = await getJSON(`review-photos:${r.id}`, []);
-      allWithPhotos.push({ ...r, photos });
-    }
-    return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tokens: data.tokens, reviews: allWithPhotos }) };
+    const data = { ...EMPTY, ...(await getJSON(KEY, EMPTY)) };
+    const query = event.queryStringParameters || {};
+    if (query.photo) return photo(data, query.photo, query.n, session);
+    if (session) return reply(200, { tokens: data.tokens, reviews: data.reviews.map((r) => ({ ...r, photos: photoLinks(r) })) });
+    // The public never sees the secret link a review was written with.
+    const approved = data.reviews.filter((r) => r.status === 'approved').map(({ token, photoCount, status, ...r }) => ({ ...r, photos: photoLinks({ id: r.id, photoCount }) }));
+    return reply(200, { reviews: approved });
   }
 
-  if (event.httpMethod === 'POST') {
-    if (!session) {
-      return { statusCode: 401, body: JSON.stringify({ error: 'Not authenticated.' }) };
-    }
-    let body;
-    try {
-      body = JSON.parse(event.body || '{}');
-    } catch (e) {
-      return { statusCode: 400, body: JSON.stringify({ error: 'Invalid request body.' }) };
-    }
+  if (event.httpMethod !== 'POST') return reply(405, { error: 'Method not allowed' });
+  if (!session) return reply(401, { error: 'Not authenticated.' });
+  const body = readBody(event);
+  if (!body) return reply(400, { error: 'Invalid request body.' });
 
-    const data = await getJSON('reviews-data', DEFAULT_DATA);
-
-    if (body.action === 'generateToken') {
-      const token = genToken();
-      data.tokens.push({ token, createdAt: new Date().toISOString(), used: false });
-      await setJSON('reviews-data', data);
-      return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) };
-    }
-
-    if (body.action === 'moderate') {
-      const { reviewId, status } = body;
-      if (!['approved', 'rejected'].includes(status)) {
-        return { statusCode: 400, body: JSON.stringify({ error: 'Invalid status.' }) };
-      }
-      const review = data.reviews.find(r => r.id === reviewId);
-      if (!review) return { statusCode: 404, body: JSON.stringify({ error: 'Review not found.' }) };
-      review.status = status;
-      await setJSON('reviews-data', data);
-      return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: 'ok' }) };
-    }
-
-    if (body.action === 'delete') {
-      const { reviewId } = body;
-      data.reviews = data.reviews.filter(r => r.id !== reviewId);
-      await setJSON('reviews-data', data);
-      const { deleteKey } = require('./utils/storage');
-      await deleteKey(`review-photos:${reviewId}`);
-      return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: 'ok' }) };
-    }
-
-    return { statusCode: 400, body: JSON.stringify({ error: 'Unknown action.' }) };
+  if (body.action === 'generateToken') {
+    const token = crypto.randomBytes(16).toString('hex');
+    await updateJSON(KEY, EMPTY, (data) => { data.tokens.push({ token, createdAt: new Date().toISOString(), used: false }); return data; });
+    return reply(200, { token });
   }
 
-  return { statusCode: 405, body: 'Method not allowed' };
-};
+  if (body.action === 'moderate') {
+    if (!['approved', 'rejected'].includes(body.status)) return reply(400, { error: 'Invalid status.' });
+    let found = false;
+    await updateJSON(KEY, EMPTY, (data) => {
+      const review = data.reviews.find((r) => r.id === body.reviewId);
+      found = !!review;
+      if (!review) return undefined;
+      review.status = body.status;
+      return data;
+    });
+    return found ? reply(200, { message: 'ok' }) : reply(404, { error: 'Review not found.' });
+  }
+
+  if (body.action === 'delete') {
+    if (!isId(body.reviewId)) return reply(400, { error: 'Invalid review.' });
+    await updateJSON(KEY, EMPTY, (data) => ({ ...data, reviews: data.reviews.filter((r) => r.id !== body.reviewId) }));
+    await deleteKey(`review-photos:${body.reviewId}`);
+    return reply(200, { message: 'ok' });
+  }
+
+  return reply(400, { error: 'Unknown action.' });
+});

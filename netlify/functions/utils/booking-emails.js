@@ -6,9 +6,8 @@ const LOGO_URL = 'https://casapuravidanl.com/assets/email/email-logo.png';
 const WHATSAPP_URL = 'https://wa.me/message/QZBXKQJ6BSIRN1';
 const SITE_URL = 'https://casapuravidanl.com';
 
-const escapeHtml = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
-  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-}[c]));
+const { escapeHtml } = require('./http');
+const { send } = require('./email');
 
 const COMMON = {
   en: {
@@ -192,29 +191,9 @@ function buildEmail(kind, booking, lang, opts) {
   return { subject: t.subject(booking.checkin, booking.checkout), html };
 }
 
-async function sendGuestEmail({ kind, booking, lang, note, total }) {
-  const apiKey = process.env.RESEND_API_KEY;
-  const adminEmail = process.env.ADMIN_EMAIL;
-  const fromEmail = process.env.FROM_EMAIL || 'onboarding@resend.dev';
-  if (!apiKey) throw new Error('RESEND_API_KEY is not configured.');
-
+function sendGuestEmail({ kind, booking, lang, note, total }) {
   const { subject, html } = buildEmail(kind, booking, lang, { note, total });
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      from: fromEmail,
-      to: booking.email,
-      reply_to: adminEmail || undefined,
-      subject,
-      html,
-    }),
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Email provider error ${res.status}: ${text}`);
-  }
-  return true;
+  return send({ to: booking.email, replyTo: process.env.ADMIN_EMAIL, subject, html });
 }
 
 module.exports = { sendGuestEmail, buildEmail };

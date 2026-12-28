@@ -1,113 +1,76 @@
-const { getJSON, setJSON } = require('./utils/storage');
-const { translateToAllLangs } = require('./utils/translate');
+// The page behind a personal review link. Each link works once.
 const crypto = require('crypto');
+const { getJSON, setJSON, updateJSON, deleteKey } = require('./utils/storage');
+const { translateToAllLangs } = require('./utils/translate');
+const { take, HOUR } = require('./utils/ratelimit');
+const { reply, readBody, clientIp, safely } = require('./utils/http');
+const { parsePhoto } = require('./utils/photo');
 
-const DEFAULT_DATA = { tokens: [], reviews: [] };
-const RATING_CATEGORIES = ['cleanliness', 'location', 'value', 'communication', 'accuracy'];
+const KEY = 'reviews-data';
+const EMPTY = { tokens: [], reviews: [] };
+const CATEGORIES = ['cleanliness', 'location', 'value', 'communication', 'accuracy'];
 const MAX_PHOTOS = 4;
-// Roughly 1.5MB per photo as a base64 string cap, keeping well under the 5MB per-key Blobs limit
-// even for a review with all 5 photos in one storage key.
 const MAX_PHOTO_CHARS = 1_500_000;
+const USED = 'This review link has already been used.';
+const isToken = (v) => typeof v === 'string' && /^[a-f0-9]{16,64}$/.test(v);
 
-exports.handler = async (event) => {
-  if (event.httpMethod === 'GET') {
-    // Used by the guest-facing review page to check a token is valid before showing the form.
-    const token = (event.queryStringParameters || {}).token;
-    if (!token) return { statusCode: 400, body: JSON.stringify({ error: 'Missing token.' }) };
-    const data = await getJSON('reviews-data', DEFAULT_DATA);
-    const entry = data.tokens.find(t => t.token === token);
-    if (!entry) return { statusCode: 404, body: JSON.stringify({ valid: false, error: 'Invalid link.' }) };
-    if (entry.used) return { statusCode: 200, body: JSON.stringify({ valid: false, error: 'This review link has already been used.' }) };
-    return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ valid: true }) };
-  }
+exports.handler = safely(async (event) => {
+  const { httpMethod } = event;
+  if (httpMethod !== 'GET' && httpMethod !== 'POST') return reply(405, { error: 'Method not allowed' });
+  const ip = clientIp(event);
+  if (ip && !(await take(`review:${ip}`, 40, HOUR)).allowed) return reply(429, { valid: false, error: 'Too many attempts. Please try again later.' });
 
-  if (event.httpMethod !== 'POST') {
-    return { statusCode: 405, body: 'Method not allowed' };
-  }
-
-  let body;
-  try {
-    body = JSON.parse(event.body || '{}');
-  } catch (e) {
-    return { statusCode: 400, body: JSON.stringify({ error: 'Invalid request body.' }) };
+  if (httpMethod === 'GET') {
+    const { token } = event.queryStringParameters || {};
+    if (!token) return reply(400, { valid: false, error: 'Missing token.' });
+    const entry = isToken(token) && (await getJSON(KEY, EMPTY)).tokens.find((t) => t.token === token);
+    if (!entry) return reply(404, { valid: false, error: 'Invalid link.' });
+    return reply(200, entry.used ? { valid: false, error: USED } : { valid: true });
   }
 
-  const { token, name, country, ratings, comment, photos } = body;
+  const body = readBody(event, MAX_PHOTOS * MAX_PHOTO_CHARS + 20_000);
+  if (!body) return reply(400, { error: 'Invalid request body.' });
+  const { token, ratings, comment } = body;
+  const photos = body.photos || [];
+  const name = typeof body.name === 'string' ? body.name.trim().slice(0, 100) : '';
+  const country = typeof body.country === 'string' ? body.country.trim().slice(0, 60) : '';
 
-  if (!token || !name || !country || !ratings) {
-    return { statusCode: 400, body: JSON.stringify({ error: 'Missing required fields.' }) };
-  }
-  // Names are displayed as-is in every site language (never translated), so
-  // they must be entered in English/Latin letters to read correctly everywhere.
-  if (!/^[A-Za-z\s.'-]+$/.test(String(name).trim())) {
-    return { statusCode: 400, body: JSON.stringify({ error: 'Please enter your name using English letters only.' }) };
-  }
-  for (const cat of RATING_CATEGORIES) {
-    const val = ratings[cat];
-    if (typeof val !== 'number' || val < 1 || val > 5) {
-      return { statusCode: 400, body: JSON.stringify({ error: `Invalid rating for ${cat}.` }) };
-    }
-  }
-  if (photos && (!Array.isArray(photos) || photos.length > MAX_PHOTOS)) {
-    return { statusCode: 400, body: JSON.stringify({ error: `Maximum ${MAX_PHOTOS} photos allowed.` }) };
-  }
-  if (photos) {
-    for (const p of photos) {
-      if (typeof p !== 'string' || !p.startsWith('data:image/') || p.length > MAX_PHOTO_CHARS) {
-        return { statusCode: 400, body: JSON.stringify({ error: 'One or more photos are invalid or too large.' }) };
-      }
-    }
-  }
+  if (!isToken(token) || !name || !country || !ratings || typeof ratings !== 'object') return reply(400, { error: 'Missing required fields.' });
+  // Names look the same in every language of the site, so they are written in Latin letters.
+  if (!/^[A-Za-z\s.'-]+$/.test(name)) return reply(400, { error: 'Please enter your name using English letters only.' });
+  for (const cat of CATEGORIES) if (!Number.isInteger(ratings[cat]) || ratings[cat] < 1 || ratings[cat] > 5) return reply(400, { error: `Invalid rating for ${cat}.` });
+  if (!Array.isArray(photos) || photos.length > MAX_PHOTOS) return reply(400, { error: `Maximum ${MAX_PHOTOS} photos allowed.` });
+  if (photos.some((p) => typeof p !== 'string' || p.length > MAX_PHOTO_CHARS || !parsePhoto(p))) return reply(400, { error: 'One or more photos are invalid or too large.' });
 
-  const data = await getJSON('reviews-data', DEFAULT_DATA);
-  const tokenEntry = data.tokens.find(t => t.token === token);
-  if (!tokenEntry) {
-    return { statusCode: 404, body: JSON.stringify({ error: 'Invalid review link.' }) };
-  }
-  if (tokenEntry.used) {
-    return { statusCode: 409, body: JSON.stringify({ error: 'This review link has already been used.' }) };
-  }
+  const entry = (await getJSON(KEY, EMPTY)).tokens.find((t) => t.token === token);
+  if (!entry) return reply(404, { error: 'Invalid review link.' });
+  if (entry.used) return reply(409, { error: USED });
 
-  const reviewId = crypto.randomUUID();
-  const cleanRatings = {};
-  RATING_CATEGORIES.forEach(cat => { cleanRatings[cat] = ratings[cat]; });
-
-  const cleanName = String(name).trim().slice(0, 100);
-  const cleanCountry = String(country).slice(0, 100);
-  const cleanComment = comment ? String(comment).slice(0, 2000) : '';
-  // Translated once here, at submission time — never re-translated on page
-  // load, so this costs a couple of small API calls per review, not per page
-  // view. Name isn't translated: it's enforced to be English/Latin letters
-  // at validation above, so there's nothing useful to translate there.
-  const [translatedComment, translatedCountry] = await Promise.all([
-    translateToAllLangs(cleanComment),
-    translateToAllLangs(cleanCountry),
-  ]);
-
+  // Translated once, now, and never again when the page is shown.
+  const words = typeof comment === 'string' ? comment.trim().slice(0, 2000) : '';
+  const [said, from] = await Promise.all([translateToAllLangs(words), translateToAllLangs(country)]);
   const review = {
-    id: reviewId,
-    token,
-    name: cleanName,
-    country: cleanCountry,
-    country_en: translatedCountry.en,
-    country_es: translatedCountry.es,
-    country_he: translatedCountry.he,
-    ratings: cleanRatings,
-    comment: cleanComment,
-    comment_en: translatedComment.en,
-    comment_es: translatedComment.es,
-    comment_he: translatedComment.he,
-    photoCount: photos ? photos.length : 0,
-    status: 'pending',
-    submittedAt: new Date().toISOString(),
+    id: crypto.randomUUID(), token, name,
+    country, country_en: from.en, country_es: from.es, country_he: from.he,
+    ratings: Object.fromEntries(CATEGORIES.map((c) => [c, ratings[c]])),
+    comment: words, comment_en: said.en, comment_es: said.es, comment_he: said.he,
+    photoCount: photos.length, status: 'pending', submittedAt: new Date().toISOString(),
   };
+  if (photos.length) await setJSON(`review-photos:${review.id}`, photos);
 
-  data.reviews.push(review);
-  tokenEntry.used = true;
-  await setJSON('reviews-data', data);
-  if (photos && photos.length > 0) {
-    await setJSON(`review-photos:${reviewId}`, photos);
+  // Using the link and saving the review is one step, so a link can never give two reviews.
+  let taken = false;
+  await updateJSON(KEY, EMPTY, (data) => {
+    const t = data.tokens.find((x) => x.token === token);
+    taken = !t || t.used;
+    if (taken) return undefined;
+    t.used = true;
+    data.reviews.push(review);
+    return data;
+  }, { strict: true });
+  if (taken) {
+    if (photos.length) await deleteKey(`review-photos:${review.id}`);
+    return reply(409, { error: USED });
   }
-
-  return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: 'Submitted for review.' }) };
-};
+  return reply(200, { message: 'Submitted for review.' });
+});

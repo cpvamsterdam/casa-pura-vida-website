@@ -1,69 +1,23 @@
-// Sends a real email notification when a guest submits the booking inquiry form,
-// and also sends the guest a styled confirmation-of-receipt email (not a booking
-// confirmation - that still requires host approval).
-// Uses the same Resend account already configured for admin login codes.
-// Every request is also saved to the admin "Booking requests" list (Netlify Blobs).
-
+// The booking form. Checks the guest's details and the stay, works out the price again, saves the
+// request for the admin panel, and emails the owner and the guest ("we received your request").
 const crypto = require('crypto');
-const { getJSON, setJSON } = require('./utils/storage');
+const { getJSON, updateJSON } = require('./utils/storage');
+const { take, HOUR } = require('./utils/ratelimit');
+const { nameOk, emailOk, phoneOk, mailDomain, hasLink } = require('./utils/contact');
+const { withDefaults, quote, stayProblem } = require('./utils/stay');
+const { send, adminEmail } = require('./utils/email');
+const { reply, readBody, clientIp, fromAnotherSite, safely, escapeHtml } = require('./utils/http');
 
 const LOGO_URL = 'https://casapuravidanl.com/assets/email/email-logo.png';
 const WHATSAPP_URL = 'https://wa.me/message/QZBXKQJ6BSIRN1';
 const SITE_URL = 'https://casapuravidanl.com';
 
-async function verifyRecaptcha(token, remoteIp) {
-  const secret = process.env.RECAPTCHA_SECRET_KEY;
-  if (!secret) {
-    return { ok: false, reason: 'RECAPTCHA_SECRET_KEY not configured on the server.' };
-  }
-  const params = new URLSearchParams({ secret, response: token });
-  if (remoteIp) params.append('remoteip', remoteIp);
-  const res = await fetch('https://www.google.com/recaptcha/api/siteverify', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: params.toString(),
-  });
-  const result = await res.json();
-  return { ok: !!result.success, reason: result.success ? '' : JSON.stringify(result['error-codes'] || []) };
-}
-
-const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({
-  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-}[c]));
-
-// Saves the request so it shows up in the admin panel. Best-effort: if storage fails,
-// the notification emails still go out, so the request is never lost.
-async function saveBooking(data, lang) {
-  try {
-    const store = await getJSON('bookings-data', { bookings: [] });
-    if (!Array.isArray(store.bookings)) store.bookings = [];
-    const isoDate = /^\d{4}-\d{2}-\d{2}$/;
-    let nights = null;
-    if (isoDate.test(String(data.checkin)) && isoDate.test(String(data.checkout))) {
-      const diff = Math.round((new Date(data.checkout) - new Date(data.checkin)) / 86400000);
-      if (diff > 0) nights = diff;
-    }
-    store.bookings.push({
-      id: crypto.randomBytes(8).toString('hex'),
-      status: 'pending',
-      createdAt: new Date().toISOString(),
-      name: String(data.name).slice(0, 200),
-      email: String(data.email).slice(0, 200),
-      phone: String(data.phone).slice(0, 60),
-      checkin: String(data.checkin).slice(0, 40),
-      checkout: String(data.checkout).slice(0, 40),
-      nights,
-      guests: String(data.guests).slice(0, 10),
-      estimatedTotal: data.estimatedTotal ? String(data.estimatedTotal).slice(0, 40) : '',
-      message: data.message ? String(data.message).slice(0, 2000) : '',
-      lang,
-      history: [],
-    });
-    await setJSON('bookings-data', store);
-    return true;
-  } catch (err) {
-    return false;
-  }
+async function isHuman(token, ip) {
+  if (!process.env.RECAPTCHA_SECRET_KEY) throw new Error('RECAPTCHA_SECRET_KEY is not set.');
+  const params = new URLSearchParams({ secret: process.env.RECAPTCHA_SECRET_KEY, response: token });
+  if (ip) params.append('remoteip', ip);
+  const res = await fetch('https://www.google.com/recaptcha/api/siteverify', { method: 'POST', body: params });
+  return (await res.json()).success === true;
 }
 
 const GUEST_EMAIL_TEXT = {
@@ -146,7 +100,7 @@ function buildGuestEmailHtml(data, lang) {
         <tr><td style="padding:8px 0; border-bottom:1px solid #E7E5E1; font-weight:bold; color:#1A1D1F;">${t.checkout}</td><td style="padding:8px 0; border-bottom:1px solid #E7E5E1; text-align:${lang==='he'?'left':'right'};">${escapeHtml(data.checkout)}</td></tr>
         <tr><td style="padding:8px 0; border-bottom:1px solid #E7E5E1; font-weight:bold; color:#1A1D1F;">${t.guests}</td><td style="padding:8px 0; border-bottom:1px solid #E7E5E1; text-align:${lang==='he'?'left':'right'};">${escapeHtml(data.guests)}</td></tr>
         <tr><td style="padding:8px 0; border-bottom:1px solid #E7E5E1; font-weight:bold; color:#1A1D1F;">${t.total}</td><td style="padding:8px 0; border-bottom:1px solid #E7E5E1; text-align:${lang==='he'?'left':'right'};">${escapeHtml(data.estimatedTotal || 'n/a')}</td></tr>
-        ${data.message ? `<tr><td style="padding:8px 0; font-weight:bold; color:#1A1D1F; vertical-align:top;">${t.message}</td><td style="padding:8px 0; text-align:${lang==='he'?'left':'right'};">${escapeHtml(data.message)}</td></tr>` : ''}
+        ${data.message && !hasLink(data.message) ? `<tr><td style="padding:8px 0; font-weight:bold; color:#1A1D1F; vertical-align:top;">${t.message}</td><td style="padding:8px 0; text-align:${lang==='he'?'left':'right'};">${escapeHtml(data.message)}</td></tr>` : ''}
       </table>
 
       <div style="background:#EAF3F2; border-radius:12px; padding:16px 18px; margin-bottom:20px;">
@@ -173,106 +127,84 @@ function buildGuestEmailHtml(data, lang) {
   `;
 }
 
-exports.handler = async (event) => {
-  if (event.httpMethod !== 'POST') {
-    return { statusCode: 405, body: 'Method not allowed' };
-  }
-
-  let data;
-  try {
-    data = JSON.parse(event.body || '{}');
-  } catch (e) {
-    return { statusCode: 400, body: JSON.stringify({ error: 'Invalid request body.' }) };
-  }
-
-  if (!data.recaptchaToken) {
-    return { statusCode: 400, body: JSON.stringify({ error: 'Missing reCAPTCHA verification.' }) };
-  }
-  const clientIp = event.headers['x-nf-client-connection-ip'] || event.headers['client-ip'];
-  const recaptchaCheck = await verifyRecaptcha(data.recaptchaToken, clientIp);
-  if (!recaptchaCheck.ok) {
-    return { statusCode: 403, body: JSON.stringify({ error: 'reCAPTCHA verification failed.', detail: recaptchaCheck.reason }) };
-  }
-
-  const required = ['name', 'email', 'phone', 'checkin', 'checkout', 'guests'];
-  for (const field of required) {
-    if (!data[field]) {
-      return { statusCode: 400, body: JSON.stringify({ error: `Missing required field: ${field}` }) };
-    }
-  }
-
-  const lang = ['en', 'es', 'he'].includes(data.lang) ? data.lang : 'en';
-
-  const apiKey = process.env.RESEND_API_KEY;
-  const toEmail = process.env.ADMIN_EMAIL;
-  const fromEmail = process.env.FROM_EMAIL || 'onboarding@resend.dev';
-
-  if (!apiKey || !toEmail) {
-    return { statusCode: 500, body: JSON.stringify({ error: 'Server not configured for sending emails.' }) };
-  }
-
-  const adminHtml = `
+const adminEmailHtml = (b, sawTotal) => `
     <div style="font-family:sans-serif; max-width:520px; margin:0 auto;">
-      <h2 style="color:#2F6B73;">New booking request - Casa Pura Vida</h2>
+      <h2 style="color:#254350;">New booking request - Casa Pura Vida</h2>
       <table style="width:100%; border-collapse:collapse; font-size:14px;">
-        <tr><td style="padding:6px 0; font-weight:bold;">Name</td><td>${escapeHtml(data.name)}</td></tr>
-        <tr><td style="padding:6px 0; font-weight:bold;">Email</td><td>${escapeHtml(data.email)}</td></tr>
-        <tr><td style="padding:6px 0; font-weight:bold;">Phone</td><td>${escapeHtml(data.phone)}</td></tr>
-        <tr><td style="padding:6px 0; font-weight:bold;">Check-in</td><td>${escapeHtml(data.checkin)}</td></tr>
-        <tr><td style="padding:6px 0; font-weight:bold;">Check-out</td><td>${escapeHtml(data.checkout)}</td></tr>
-        <tr><td style="padding:6px 0; font-weight:bold;">Guests over age 2</td><td>${escapeHtml(data.guests)}</td></tr>
-        <tr><td style="padding:6px 0; font-weight:bold;">Estimated total (incl. VAT)</td><td>${escapeHtml(data.estimatedTotal || 'n/a')}</td></tr>
-        <tr><td style="padding:6px 0; font-weight:bold;">Message</td><td>${escapeHtml(data.message || '-')}</td></tr>
+        ${[['Name', b.name], ['Email', b.email], ['Phone', b.phone], ['Check-in', b.checkin], ['Check-out', b.checkout], ['Guests over age 2', b.guests], ['Total (incl. VAT)', b.estimatedTotal], ['Message', b.message || '-']]
+    .map(([k, v]) => `<tr><td style="padding:6px 0; font-weight:bold; vertical-align:top;">${k}</td><td style="padding:6px 0;">${escapeHtml(v)}</td></tr>`).join('')}
       </table>
-      <p style="margin-top:20px;"><a href="${SITE_URL}/admin" style="display:inline-block; background:#2F6B73; color:#ffffff; text-decoration:none; padding:10px 22px; border-radius:100px; font-size:14px; font-weight:bold;">Open admin to confirm or decline</a></p>
-    </div>
-  `;
+      ${sawTotal ? `<p style="background:#FBEFE0; border-radius:10px; padding:12px 14px; font-size:14px;">The guest's screen showed a different total: <b>${escapeHtml(sawTotal)}</b>. The total above is the right one, by the prices in your admin panel.</p>` : ''}
+      <p style="margin-top:20px;"><a href="${SITE_URL}/admin" style="display:inline-block; background:#254350; color:#ffffff; text-decoration:none; padding:10px 22px; border-radius:100px; font-size:14px; font-weight:bold;">Open admin to confirm or decline</a></p>
+    </div>`;
 
+// The website shows its own message for each code, next to the field that is wrong.
+const no = (status, code, error) => reply(status, { code, error });
+
+exports.handler = safely(async (event) => {
+  if (event.httpMethod !== 'POST') return reply(405, { error: 'Method not allowed' });
+  if (fromAnotherSite(event)) return reply(403, { error: 'Not allowed.' });
+  const data = readBody(event);
+  if (!data) return reply(400, { error: 'Invalid request body.' });
+
+  const ip = clientIp(event);
+  if (ip && !(await take(`inquiry:${ip}`, 12, HOUR)).allowed) return no(429, 'many', 'Too many requests. Please try again later.');
+
+  const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+  const email = text(data.email, 151);
+  if (!nameOk(data.name)) return no(422, 'name', 'Please enter your full name.');
+  if (!emailOk(email)) return no(422, 'email', 'Please enter a valid email address.');
+  if (!phoneOk(data.phone)) return no(422, 'phone', 'Please enter a valid phone number.');
+
+  const prices = withDefaults(await getJSON('booking-data', {}));
+  const guests = Number(data.guests);
+  const problem = stayProblem(prices, data.checkin, data.checkout, guests);
+  if (problem) return no(409, problem, 'This stay cannot be booked.');
+
+  const domain = await mailDomain(email);
+  if (domain === 'temporary') return no(422, 'email_temp', 'Please use a permanent email address.');
+  if (domain === 'missing') return no(422, 'email_domain', 'This email address cannot receive mail.');
+
+  // Last, so that a small mistake above does not use up the "I am not a robot" check.
+  if (typeof data.recaptchaToken !== 'string' || !data.recaptchaToken) return no(400, 'robot', 'Missing reCAPTCHA verification.');
+  if (!(await isHuman(data.recaptchaToken, ip))) return no(403, 'robot', 'reCAPTCHA verification failed.');
+
+  const { nights, total } = quote(prices, data.checkin, data.checkout, guests);
+  const lang = ['en', 'es', 'he'].includes(data.lang) ? data.lang : 'en';
+  const booking = {
+    id: crypto.randomBytes(8).toString('hex'), status: 'pending', createdAt: new Date().toISOString(),
+    name: data.name.trim(), email, phone: data.phone.trim(),
+    checkin: data.checkin, checkout: data.checkout, nights, guests: String(guests),
+    estimatedTotal: `€${total.toFixed(2)} (incl. VAT, ${nights} nights, ${guests} guests)`,
+    message: text(data.message, 2000), lang, history: [],
+  };
+  const saw = text(data.estimatedTotal, 60);
+  const sawTotal = saw && !saw.startsWith(`€${total.toFixed(2)}`) ? saw : '';
+
+  let saved = false;
   try {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        from: fromEmail,
-        to: toEmail,
-        reply_to: data.email,
-        subject: `New booking request: ${data.checkin} to ${data.checkout}`,
-        html: adminHtml,
-      }),
-    });
-    if (!res.ok) {
-      const text = await res.text();
-      return { statusCode: 502, body: JSON.stringify({ error: 'Failed to send notification email: ' + text }) };
-    }
+    await updateJSON('bookings-data', { bookings: [] }, (d) => ({ ...d, bookings: [...(Array.isArray(d.bookings) ? d.bookings : []), booking] }));
+    saved = true;
   } catch (err) {
-    return { statusCode: 502, body: JSON.stringify({ error: 'Failed to send notification email: ' + err.message }) };
+    console.error(err); // the email below still reaches the owner
   }
 
-  // Save the request for the admin "Booking requests" list. Done only after the admin
-  // notification succeeded, so a guest who sees an error and retries can't create duplicates.
-  const saved = await saveBooking(data, lang);
+  let told = false;
+  try {
+    await send({ to: adminEmail(), replyTo: email, subject: `New booking request: ${booking.checkin} to ${booking.checkout}`, html: adminEmailHtml(booking, sawTotal) });
+    told = true;
+  } catch (err) {
+    console.error(err);
+  }
+  if (!saved && !told) return reply(502, { error: 'The request could not be sent.' });
 
-  // Send the guest-facing confirmation-of-receipt email. This is best-effort - if it
-  // fails, we don't fail the whole request, since the admin has already been notified
-  // and can follow up manually. We report it in the response so issues are visible.
   let guestEmailSent = false;
   try {
-    const t = GUEST_EMAIL_TEXT[lang] || GUEST_EMAIL_TEXT.en;
-    const guestRes = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        from: fromEmail,
-        to: data.email,
-        reply_to: toEmail,
-        subject: t.subject(data.checkin, data.checkout),
-        html: buildGuestEmailHtml(data, lang),
-      }),
-    });
-    guestEmailSent = guestRes.ok;
+    const t = GUEST_EMAIL_TEXT[lang];
+    await send({ to: email, replyTo: process.env.ADMIN_EMAIL, subject: t.subject(booking.checkin, booking.checkout), html: buildGuestEmailHtml(booking, lang) });
+    guestEmailSent = true;
   } catch (err) {
-    guestEmailSent = false;
+    console.error(err);
   }
-
-  return { statusCode: 200, body: JSON.stringify({ message: 'Sent.', guestEmailSent, saved }) };
-};
+  return reply(200, { message: 'Sent.', guestEmailSent, saved });
+});

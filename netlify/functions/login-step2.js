@@ -1,71 +1,56 @@
+// Login, step 2: the code from the email. When it is right, the admin session starts.
+const crypto = require('crypto');
 const { verifyOtp } = require('./utils/otp');
-const { getJSON, deleteKey } = require('./utils/storage');
-const { checkRateLimit, recordFailedAttempt, clearRateLimit } = require('./utils/ratelimit');
-const { createSessionToken, buildSetCookieHeader } = require('./utils/session');
+const { updateJSON, deleteKey } = require('./utils/storage');
+const { take, forget, MINUTE } = require('./utils/ratelimit');
+const { createSessionToken, verifySessionToken, getCookie, buildSetCookieHeader } = require('./utils/session');
+const { reply, readBody, clientIp, fromAnotherSite, safely } = require('./utils/http');
 
-exports.handler = async (event) => {
-  if (event.httpMethod !== 'POST') {
-    return { statusCode: 405, body: 'Method not allowed' };
-  }
+const SESSION_SECONDS = 60 * 60 * 12;
+const DEVICE_SECONDS = 60 * 60 * 24 * 180;
+const MAX_TRIES = 5;
 
-  const clientIp = event.headers['x-nf-client-connection-ip'] || event.headers['client-ip'] || 'unknown';
-  const rateLimitKey = `login-step2:${clientIp}`;
+exports.handler = safely(async (event) => {
+  if (event.httpMethod !== 'POST') return reply(405, { error: 'Method not allowed' });
+  if (fromAnotherSite(event)) return reply(403, { error: 'Not allowed.' });
+  const body = readBody(event);
+  if (!body) return reply(400, { error: 'Invalid request body.' });
 
-  const rl = await checkRateLimit(rateLimitKey);
-  if (!rl.allowed) {
-    const minutes = Math.ceil(rl.remainingMs / 60000);
-    return { statusCode: 429, body: JSON.stringify({ error: `Too many attempts. Try again in ${minutes} minute(s).` }) };
-  }
+  const bucket = `code:ip:${clientIp(event)}`;
+  const limit = await take(bucket, 8, 15 * MINUTE);
+  if (!limit.allowed) return reply(429, { error: `Too many attempts. Try again in ${limit.minutes} minute(s).` });
 
-  let body;
-  try {
-    body = JSON.parse(event.body || '{}');
-  } catch (e) {
-    return { statusCode: 400, body: JSON.stringify({ error: 'Invalid request body.' }) };
-  }
+  const id = body.otpSessionId;
+  const code = typeof body.code === 'string' ? body.code.trim() : '';
+  if (typeof id !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) return reply(400, { error: 'Please log in again.' });
+  if (!/^\d{6}$/.test(code)) return reply(400, { error: 'The code has 6 digits.' });
 
-  const { otpSessionId, code } = body;
-  if (!otpSessionId || !code) {
-    return { statusCode: 400, body: JSON.stringify({ error: 'Missing code.' }) };
-  }
+  // Counting the try and checking the code happen in one step, so 5 tries really means 5.
+  let outcome = 'gone';
+  await updateJSON(`otp:${id}`, null, (rec) => {
+    outcome = 'gone';
+    if (!rec || rec.used || Date.now() > rec.expiresAt || rec.attempts >= MAX_TRIES) return undefined;
+    rec.attempts += 1;
+    if (verifyOtp(code, id, rec.otpHash)) {
+      rec.used = true;
+      outcome = 'ok';
+    } else outcome = rec.attempts >= MAX_TRIES ? 'last' : 'wrong';
+    return rec;
+  }, { strict: true });
 
-  const record = await getJSON(`otp:${otpSessionId}`);
-  if (!record) {
-    await recordFailedAttempt(rateLimitKey);
-    return { statusCode: 401, body: JSON.stringify({ error: 'Code expired or invalid. Please log in again.' }) };
-  }
+  if (outcome === 'wrong') return reply(401, { error: 'Incorrect code.' });
+  if (outcome === 'last') return reply(401, { error: 'Too many wrong codes. Please log in again from the start.' });
+  if (outcome === 'gone') return reply(401, { error: 'Code expired or invalid. Please log in again.' });
 
-  if (Date.now() > record.expiresAt) {
-    await deleteKey(`otp:${otpSessionId}`);
-    return { statusCode: 401, body: JSON.stringify({ error: 'Code expired. Please log in again.' }) };
-  }
-
-  const valid = verifyOtp(code, otpSessionId, record.otpHash);
-  if (!valid) {
-    await recordFailedAttempt(rateLimitKey);
-    // also track attempts against this specific OTP so it can't be brute-forced
-    // even from different IPs within its 5-minute window
-    record.attempts = (record.attempts || 0) + 1;
-    if (record.attempts >= 5) {
-      await deleteKey(`otp:${otpSessionId}`);
-      return { statusCode: 401, body: JSON.stringify({ error: 'Too many wrong codes. Please log in again from the start.' }) };
-    }
-    return { statusCode: 401, body: JSON.stringify({ error: 'Incorrect code.' }) };
-  }
-
-  // Success - consume the OTP (single use) and issue a session
-  await deleteKey(`otp:${otpSessionId}`);
-  await clearRateLimit(rateLimitKey);
-
-  const sessionMaxAge = 60 * 60 * 12; // 12 hours
-  const token = createSessionToken({ role: 'admin' }, sessionMaxAge);
-
-  return {
-    statusCode: 200,
-    headers: {
-      'Set-Cookie': buildSetCookieHeader('cpv_admin_session', token, sessionMaxAge),
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ message: 'Logged in.' }),
-  };
-};
+  await deleteKey(`otp:${id}`);
+  await forget(bucket);
+  await forget(`login:ip:${clientIp(event)}`);
+  const known = verifySessionToken(getCookie(event.headers.cookie, 'cpv_known_device'));
+  if (known && known.device) await forget(`login:device:${known.device}`);
+  const session = createSessionToken({ role: 'admin' }, SESSION_SECONDS);
+  const device = createSessionToken({ device: crypto.randomUUID() }, DEVICE_SECONDS);
+  const answer = reply(200, { message: 'Logged in.' });
+  answer.headers['Set-Cookie'] = buildSetCookieHeader('cpv_admin_session', session, SESSION_SECONDS);
+  answer.multiValueHeaders = { 'Set-Cookie': [answer.headers['Set-Cookie'], buildSetCookieHeader('cpv_known_device', device, DEVICE_SECONDS)] };
+  return answer;
+});

@@ -10,7 +10,8 @@ function generateOtp() {
 // combined with the session secret. This way, even if the storage were somehow read,
 // the actual code guests would need to guess is not exposed.
 function hashOtp(otp, salt) {
-  return crypto.createHmac('sha256', process.env.SESSION_SECRET || 'fallback-dev-secret')
+  if (!process.env.SESSION_SECRET) throw new Error('SESSION_SECRET is not set.');
+  return crypto.createHmac('sha256', process.env.SESSION_SECRET)
     .update(`${salt}:${otp}`)
     .digest('hex');
 }

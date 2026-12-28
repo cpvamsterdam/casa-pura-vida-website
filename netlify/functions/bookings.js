@@ -1,78 +1,65 @@
-// Admin-only booking requests manager.
-//   GET                      -> list of all booking requests (newest first)
-//   POST {action:'confirm'}  -> mark confirmed + email the guest an official confirmation
-//   POST {action:'decline'}  -> mark declined  + email the guest a polite decline
-//   POST {action:'cancel'}   -> mark cancelled + email the guest a cancellation notice
-//   POST {action:'delete'}   -> remove a request from the list (no email)
-// The status only changes AFTER the email was sent successfully, so a failed send
-// can simply be retried.
-
-const { getJSON, setJSON } = require('./utils/storage');
+// Booking requests, for the admin only.
+//   GET                      -> all requests, newest first
+//   POST {action:'confirm'}  -> confirmed + official confirmation email
+//   POST {action:'decline'}  -> declined  + polite decline email
+//   POST {action:'cancel'}   -> cancelled + cancellation email
+//   POST {action:'delete'}   -> removed from the list, no email
+// The status changes only after the email was sent, so a failed email can simply be tried again.
+const { getJSON, updateJSON } = require('./utils/storage');
 const { requireSession } = require('./utils/auth-guard');
 const { sendGuestEmail } = require('./utils/booking-emails');
+const { reply, readBody, safely } = require('./utils/http');
 
-const STORE_KEY = 'bookings-data';
-const json = (statusCode, obj) => ({ statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) });
+const KEY = 'bookings-data';
+const list = (data) => (data && Array.isArray(data.bookings) ? data.bookings : []);
+const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
-// action -> { from: allowed current statuses, to: new status, emailKind }
-const TRANSITIONS = {
-  confirm: { from: ['pending'], to: 'confirmed', emailKind: 'confirmed' },
-  decline: { from: ['pending'], to: 'declined', emailKind: 'declined' },
-  cancel: { from: ['confirmed'], to: 'cancelled', emailKind: 'cancelled' },
-};
+// action -> the status it needs, the status it gives
+const STEPS = { confirm: ['pending', 'confirmed'], decline: ['pending', 'declined'], cancel: ['confirmed', 'cancelled'] };
 
-exports.handler = async (event) => {
-  const session = requireSession(event);
-  if (!session) return json(401, { error: 'Not authenticated.' });
+exports.handler = safely(async (event) => {
+  if (!requireSession(event)) return reply(401, { error: 'Not authenticated.' });
 
   if (event.httpMethod === 'GET') {
-    const data = await getJSON(STORE_KEY, { bookings: [] });
-    const list = Array.isArray(data.bookings) ? data.bookings.slice() : [];
-    list.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
-    return json(200, { bookings: list });
+    const bookings = list(await getJSON(KEY)).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    return reply(200, { bookings });
   }
+  if (event.httpMethod !== 'POST') return reply(405, { error: 'Method not allowed' });
 
-  if (event.httpMethod !== 'POST') return { statusCode: 405, body: 'Method not allowed' };
-
-  let body;
-  try {
-    body = JSON.parse(event.body || '{}');
-  } catch (e) {
-    return json(400, { error: 'Invalid request body.' });
-  }
-
-  const data = await getJSON(STORE_KEY, { bookings: [] });
-  if (!Array.isArray(data.bookings)) data.bookings = [];
-  const booking = data.bookings.find((b) => b.id === body.bookingId);
-  if (!booking) return json(404, { error: 'Booking request not found.' });
+  const body = readBody(event);
+  if (!body) return reply(400, { error: 'Invalid request body.' });
+  const booking = list(await getJSON(KEY)).find((b) => b.id === body.bookingId);
+  if (!booking) return reply(404, { error: 'Booking request not found.' });
 
   if (body.action === 'delete') {
-    data.bookings = data.bookings.filter((b) => b.id !== body.bookingId);
-    await setJSON(STORE_KEY, data);
-    return json(200, { message: 'ok' });
+    await updateJSON(KEY, { bookings: [] }, (data) => ({ ...data, bookings: list(data).filter((b) => b.id !== booking.id) }));
+    return reply(200, { message: 'ok' });
   }
 
-  const tr = TRANSITIONS[body.action];
-  if (!tr) return json(400, { error: 'Unknown action.' });
-  if (!tr.from.includes(booking.status)) {
-    return json(409, { error: `This request is already "${booking.status}" and cannot be changed this way.` });
-  }
+  const step = Object.hasOwn(STEPS, String(body.action)) ? STEPS[body.action] : null;
+  if (!step) return reply(400, { error: 'Unknown action.' });
+  const [from, to] = step;
+  const already = (b) => reply(409, { error: `This request is already "${b.status}" and cannot be changed this way.` });
+  if (booking.status !== from) return already(booking);
 
-  const lang = ['en', 'es', 'he'].includes(body.lang) ? body.lang : (booking.lang || 'en');
-  const note = typeof body.note === 'string' ? body.note.trim().slice(0, 1500) : '';
-  const total = typeof body.total === 'string' ? body.total.trim().slice(0, 40) : '';
-
+  const lang = ['en', 'es', 'he'].includes(body.lang) ? body.lang : booking.lang || 'en';
+  const note = text(body.note, 1500);
+  const total = text(body.total, 60);
   try {
-    await sendGuestEmail({ kind: tr.emailKind, booking, lang, note, total });
+    await sendGuestEmail({ kind: to, booking, lang, note, total });
   } catch (err) {
-    return json(502, { error: 'Email was not sent, so the status was not changed. ' + err.message });
+    console.error(err);
+    return reply(502, { error: 'Email was not sent, so the status was not changed. ' + err.message });
   }
 
-  booking.status = tr.to;
-  if (body.action === 'confirm' && total) booking.estimatedTotal = total;
-  booking.history = Array.isArray(booking.history) ? booking.history : [];
-  booking.history.push({ status: tr.to, at: new Date().toISOString(), note, emailLang: lang });
-  await setJSON(STORE_KEY, data);
-
-  return json(200, { message: 'ok', booking });
-};
+  let saved = null;
+  await updateJSON(KEY, { bookings: [] }, (data) => {
+    saved = list(data).find((b) => b.id === booking.id);
+    if (!saved || saved.status !== from) return undefined;
+    saved.status = to;
+    if (to === 'confirmed' && total) saved.estimatedTotal = total;
+    saved.history = [...(Array.isArray(saved.history) ? saved.history : []), { status: to, at: new Date().toISOString(), note, emailLang: lang }];
+    return data;
+  });
+  return reply(200, { message: 'ok', booking: saved || booking });
+});

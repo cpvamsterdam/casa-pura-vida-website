@@ -1,10 +1,4 @@
 const { requireSession } = require('./utils/auth-guard');
+const { reply, safely } = require('./utils/http');
 
-exports.handler = async (event) => {
-  const session = requireSession(event);
-  return {
-    statusCode: 200,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ loggedIn: !!session }),
-  };
-};
+exports.handler = safely(async (event) => reply(200, { loggedIn: !!requireSession(event) }));

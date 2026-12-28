@@ -16,10 +16,10 @@ const ENDPOINT = 'https://translation.googleapis.com/language/translate/v2';
 const TARGETS = { en: 'en', es: 'es', he: 'he' };
 
 async function translateOne(text, targetLang) {
-  const url = `${ENDPOINT}?key=${process.env.GOOGLE_TRANSLATE_API_KEY}`;
-  const res = await fetch(url, {
+  const res = await fetch(ENDPOINT, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': process.env.GOOGLE_TRANSLATE_API_KEY },
+    signal: AbortSignal.timeout(5000),
     body: JSON.stringify({ q: text, target: targetLang, format: 'text' }),
   });
   if (!res.ok) throw new Error(`Google Translate request failed: ${res.status}`);

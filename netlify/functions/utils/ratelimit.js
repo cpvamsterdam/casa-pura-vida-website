@@ -1,40 +1,31 @@
-const { getJSON, setJSON } = require('./storage');
+const crypto = require('crypto');
+const { updateJSON, deleteKey } = require('./storage');
 
-const MAX_ATTEMPTS = 5;
-const LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
 
-// Returns { allowed: boolean, remainingMs: number }
-async function checkRateLimit(bucketKey) {
-  const record = await getJSON(`ratelimit:${bucketKey}`, { attempts: 0, lockedUntil: 0 });
+const keyFor = (bucket) => 'limit:' + crypto.createHash('sha256').update(bucket).digest('hex').slice(0, 32);
+
+// Counts one attempt BEFORE it is handled, so many attempts sent at the same instant are all counted.
+// Returns { allowed, minutes } where minutes is how long to wait.
+async function take(bucket, max, windowMs) {
   const now = Date.now();
-
-  if (record.lockedUntil && now < record.lockedUntil) {
-    return { allowed: false, remainingMs: record.lockedUntil - now };
+  let used = 0;
+  let until = now + windowMs;
+  try {
+    await updateJSON(keyFor(bucket), { used: 0, until: 0 }, (rec) => {
+      if (!(rec.until > now)) rec = { used: 0, until: now + windowMs };
+      used = rec.used + 1;
+      until = rec.until;
+      return used > max ? undefined : { used, until };
+    }, { strict: true, tries: 6 });
+  } catch (err) {
+    if (!/busy/.test(err.message)) throw err;
+    used = max + 1; // hammered from all sides: refuse
   }
-  return { allowed: true, remainingMs: 0 };
+  return { allowed: used <= max, minutes: Math.max(1, Math.ceil((until - now) / MINUTE)) };
 }
 
-async function recordFailedAttempt(bucketKey) {
-  const record = await getJSON(`ratelimit:${bucketKey}`, { attempts: 0, lockedUntil: 0 });
-  const now = Date.now();
+const forget = (bucket) => deleteKey(keyFor(bucket));
 
-  // Reset counter if a previous lockout has already expired
-  if (record.lockedUntil && now >= record.lockedUntil) {
-    record.attempts = 0;
-    record.lockedUntil = 0;
-  }
-
-  record.attempts += 1;
-  if (record.attempts >= MAX_ATTEMPTS) {
-    record.lockedUntil = now + LOCKOUT_MS;
-    record.attempts = 0;
-  }
-  await setJSON(`ratelimit:${bucketKey}`, record);
-  return record;
-}
-
-async function clearRateLimit(bucketKey) {
-  await setJSON(`ratelimit:${bucketKey}`, { attempts: 0, lockedUntil: 0 });
-}
-
-module.exports = { checkRateLimit, recordFailedAttempt, clearRateLimit, MAX_ATTEMPTS, LOCKOUT_MS };
+module.exports = { take, forget, MINUTE, HOUR };
