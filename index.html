@@ -837,18 +837,23 @@ html:not(.no-arrows) main > section:not(.hero):not(:last-of-type){padding-bottom
 #facts .spec-item{display:flex; flex-direction:column; align-items:center; justify-content:flex-start; padding:26px 16px 24px; text-align:center;}
 #facts .spec-item .ico{margin:0 0 12px; line-height:0;} #facts .spec-item .ico svg{width:42px; height:42px; color:var(--canal);} html[data-sico="accent"] #facts .spec-item .ico svg{color:var(--accent2);}
 .spec-t{font-size:19px; font-weight:600; line-height:1.25; color:var(--canal-deep); text-wrap:balance;} .spec-d{font-size:16px; line-height:1.4; color:var(--ink-soft); margin-top:5px; max-width:23ch; text-wrap:balance;}
-/* the grid between the squares is drawn with the frame's own lines: main colour outside, accent inside every square */
-html:is([data-sframe="double"],[data-sframe="main"]) #facts .spec-strip{--ln:var(--sline,5px); gap:var(--ln); padding:var(--ln); border:0; background:var(--canal);}
-html[data-sframe="double"] #facts .spec-item{box-shadow:inset 0 0 0 var(--ln) var(--accent2); padding:30px 18px 28px;}
+/* every window made of squares: one bold frame in the main colour, the same line around and between the squares */
+html[data-sframe="main"] #facts .spec-strip, html[data-sframe="main"] .size-band{--ln:var(--sline,6px); gap:var(--ln); padding:var(--ln); border:0; background:var(--canal);}
 @media (max-width:880px){ html #facts .spec-item, html[data-sframe] #facts .spec-item{padding:24px 11px 22px;} .spec-t{font-size:18.5px;} .spec-d{font-size:16px;} #facts .spec-strip.spec-2{margin-top:16px;} }
 /* ===== where the guest chooses: bold frame in the main colour ===== */
-html[data-pframe="main"] .pick-bar{border:3px solid var(--canal);}
-html:is([data-pframe="main"],[data-pframe="double"]) .pick-field.active{box-shadow:none; background:color-mix(in srgb, var(--accent2) 24%, #fff);} html:is([data-pframe="main"],[data-pframe="double"]) .pick-field + .pick-field::before{background:color-mix(in srgb, var(--canal) 35%, #fff);}
-.pick-field.active{border-radius:calc(9px*var(--r,1));}
-.pick-guests .pick-how{display:none; border:0; background:none; padding:0; font-size:18.5px; font-weight:400; color:var(--ink-soft); cursor:pointer; text-align:start; min-height:30px;} .pick-guests.none .pick-how{display:block;} .pick-guests.none .pick-step{display:none;}
+html .pick-bar{--ln:calc(var(--sline,6px)*.7); gap:var(--ln); padding:var(--ln); border:0; background:var(--canal); overflow:hidden;}
+html .pick-bar .pick-field{gap:6px; padding:16px 16px 17px; border-radius:calc(7px*var(--r,1)); background:#fff;} .pick-field + .pick-field::before, .pick-guests::before{display:none;}
+.pick-bar .pick-label{display:flex; align-items:center; gap:7px; font-size:16.5px; font-weight:600; color:var(--canal-deep);}
+.pick-bar .pick-label::before{content:''; flex:none; width:20px; height:20px; background:var(--accent2); -webkit-mask:var(--pi) center/contain no-repeat; mask:var(--pi) center/contain no-repeat;}
+#pickIn, #pickOut{--pi:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='5' width='18' height='16' rx='3'/%3E%3Cpath d='M3 10h18M8 2.5v5M16 2.5v5'/%3E%3C/svg%3E");}
+.pick-guests{--pi:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='7.5' r='3.7'/%3E%3Cpath d='M2 20.5c0-4 3-6.7 7-6.7s7 2.7 7 6.7M16 4.2a3.7 3.7 0 0 1 0 6.6M18.5 14.6c2.2 1 3.5 3 3.5 5.9'/%3E%3C/svg%3E");}
+.pick-bar .pick-value{font-size:23px; font-weight:700; line-height:1.15; color:var(--canal-deep);}
+html .pick-bar .pick-field.active{box-shadow:none; background:var(--accent2);} .pick-field.active :is(.pick-label,.pick-value){color:var(--on-accent);} .pick-field.active .pick-label::before{background:var(--on-accent);}
+
+.pick-guests .pick-how{display:none; border:0; border-radius:99px; background:var(--accent2); padding:0 22px; font-size:19px; font-weight:700; color:var(--on-accent); cursor:pointer; min-height:46px;} .pick-guests.none .pick-how{display:inline-block;} .pick-guests.none .pick-step{display:none;} .pick-guests.active .pick-how{background:var(--canal-deep); color:#fff;}
 .pick-chips{display:grid; grid-template-columns:repeat(10,1fr); gap:8px; margin-top:14px;} .pick-chips[hidden]{display:none;}
 .pick-chips button{min-height:50px; border:2px solid var(--canal); border-radius:calc(12px*var(--r,1)); background:#fff; color:var(--canal-deep); font-size:19px; font-weight:600; cursor:pointer; transition:background .15s ease;} .pick-chips button:hover, .pick-chips button:focus-visible{background:var(--accent2); color:var(--on-accent); outline:none;}
-@media (max-width:899px){ .pick-chips{grid-template-columns:repeat(5,1fr);} html[data-pframe] .pick-guests{border-top:1.5px solid color-mix(in srgb, var(--canal) 35%, #fff);} .pick-guests .pick-how{min-height:44px; font-weight:500; color:var(--canal-deep); text-decoration:underline; text-underline-offset:4px;} }
+@media (max-width:899px){ .pick-chips{grid-template-columns:repeat(5,1fr);} html .pick-bar .pick-guests{border-top:0; padding:12px 14px;} html .pick-bar .pick-field{padding-inline:13px;} .pick-guests .pick-label{font-size:17.5px;} }
 
 /* ===== phone: no changing photos beside the story ===== */
 @media (max-width:880px){ html.no-storym .story-photo-fade{display:none;} }
@@ -875,7 +880,7 @@ html:is([data-pframe="main"],[data-pframe="double"]) .pick-field.active{box-shad
   .calendar.pick{grid-template-columns:320px minmax(0,1fr); grid-template-rows:auto auto auto auto 1fr; column-gap:48px; padding:26px 30px;}
   .calendar.pick > .pick-bar{grid-column:1; grid-row:1; grid-template-columns:1fr;} .calendar.pick > .pick-chips{grid-column:1; grid-row:2; grid-template-columns:repeat(5,1fr);} .calendar.pick > .pick-status{grid-column:1; grid-row:3; min-height:56px; flex-wrap:wrap; gap:0 14px; padding:8px 0;} .calendar.pick > .pick-go{grid-column:1; grid-row:4; min-height:min(var(--bh,56px),60px);} .calendar.pick > .pick-note{grid-column:1; grid-row:5; align-self:end;}
   .calendar.pick > .cal-months-wrap{grid-column:2; grid-row:1/6; gap:44px;}
-  .pick-field{padding:10px 16px;} .pick-field + .pick-field::before{top:-1px; bottom:auto; inset-inline:16px; width:auto; height:1.5px;} .pick-field.active + .pick-field::before{opacity:0;} .pick-clear{padding:6px 0;}
+  html .pick-bar .pick-field{padding:13px 16px;} .pick-clear{padding:6px 0;}
   .pick-guests{flex-direction:column;}
   .cal-grid .day, .cal-grid .day.empty{height:clamp(38px,calc((var(--vpu,900px) - 440px)/6.3),var(--cday,50px));}
   html main > #booking{padding-top:calc(26px + 40px*var(--vs,1)) !important;} #booking .booking-padded{padding:26px 30px 24px !important;} #booking .eyebrow{margin-bottom:6px;} #booking h2{margin-bottom:4px !important;} #booking .lead-text{margin-bottom:16px !important;} #booking .form-note{margin-bottom:0;}
@@ -920,6 +925,23 @@ html.a11y-reduce-motion .slide-txt{color:#fff; background:none;} @media (prefers
 .live-viewers-strip .strip-dot{flex:none; width:9px; height:9px; margin-inline-end:4px; border-radius:50%; background:var(--accent2); animation:stripDot 2.4s ease-in-out infinite;} @keyframes stripDot{0%,100%{opacity:1; box-shadow:0 0 0 0 color-mix(in srgb,var(--accent2) 60%,transparent);} 50%{opacity:.45; box-shadow:0 0 0 6px transparent;}} html.a11y-reduce-motion .strip-dot{animation:none;} @media (prefers-reduced-motion:reduce){ .live-viewers-strip .strip-dot{animation:none;} }
 /* thank-you window: in the middle of the screen */
 #successModal.open{display:grid; place-items:center;} #successModal .success-panel{margin:16px; width:min(460px,calc(100% - 32px)); box-sizing:border-box;} #confettiCanvas{position:fixed; inset:0; width:100%; height:100%; pointer-events:none; z-index:2;}
+
+/* the house in numbers uses the same squares */
+html[data-sframe="main"] .size-band{border-radius:calc(16px*var(--r,1));} html[data-sframe="main"] .size-band > *{margin:0; padding:18px 14px; border:0; background:#fff; text-align:center;}
+/* ===== opening screen ===== */
+/* the three opening lines share the logo's font in English and Spanish */
+html[dir="ltr"] body .hero .hero-text p.lede{font-family:'Poiret One','Varela Round',sans-serif !important; -webkit-text-stroke:.45px currentColor; letter-spacing:.01em;}
+@media (max-width:880px){ html[dir="ltr"][data-hpos="bottom"] .hero .hero-text .lede{font-size:23px; line-height:1.32;} }
+/* --foot: the part of the film that lies under the phone browser's floating bar; everything readable stays above it */
+html[data-hpos="bottom"] .hero{padding-bottom:calc(max(80px,var(--hlift,14)*var(--vh1,1vh)) + var(--foot,0px));} .hero .next-arrow{bottom:calc(10px + var(--foot,0px));}
+@media (min-width:881px){ html[data-hpos="bottom"] .hero{padding-bottom:max(80px,calc(var(--hliftd,11)*1vh));} html[dir="ltr"][data-hpos] .hero .hero-text .lede{font-size:calc(27px*var(--htxtd,1)); line-height:1.3;} }
+@media (max-width:880px){
+  /* first button 20% smaller, second 35% smaller; the tap area of the second stays finger-sized */
+  html[data-hbtns="stack"] .hero .cta-row{justify-items:center; gap:12px;}
+  html .hero .cta-row .btn.btn.btn-primary{--k:.8; --fz:14.6px;} html .hero .cta-row .btn.btn.btn-ghost{--k:.65; --fz:14px;}
+  html:is([data-btn="circle"],[data-btn="split"]) .hero .cta-row .btn.btn:is(.btn-primary,.btn-ghost){--bh:calc(min(var(--bhx,56px),56px)*var(--k)); width:calc(236px*var(--k)); min-width:max-content; min-height:var(--bh); height:var(--bh); padding-block:0; padding-inline:calc(13px*var(--k)) calc(var(--bh) + 1px); font-size:var(--fz); position:relative;}
+  html:is([data-btn="circle"],[data-btn="split"]) .hero .cta-row .btn.btn.btn-ghost{box-sizing:border-box; height:calc(var(--bh) + 16px); border:8px solid transparent; margin:-8px; background-clip:padding-box; box-shadow:none !important; filter:drop-shadow(0 4px 9px rgba(15,30,36,.35));}
+}
 </style>
 
 <script>
@@ -930,7 +952,7 @@ window.LOOK_DEF = {
   fh:'Rubik', fb:'Rubik', fl:'Montserrat', hw:500, hs:1, zoom:1, r:1, g:1, photo:'round',
   btn:'circle', bfill:'main', bicon:'none', br:28, bh:56, bf:17, bp:28, bw:500, bshadow:'none',
   hdr:'white', hlg:1, hpad:1, burger:'accent', float:'all', fshape:'tab', fcolor:'white',
-  hbg:'video', hpos:'side', hdark:36, hh:100, hlogo:1, hlift:17, hliftd:11, arrow:'double', arrowc:'main', mshape:'leaf', dz:1, hside:'left', hbtnsd:'row', sframe:'double', sline:5, htxta:'center', pframe:'main', sico:'accent', htxtd:.95, hbtns:'stack',
+  hbg:'video', hpos:'side', hdark:36, hh:100, hlogo:1, hlift:17, hliftd:11, arrow:'double', arrowc:'main', mshape:'leaf', dz:1, hside:'left', hbtnsd:'row', sframe:'main', sline:6, htxta:'center', pframe:'main', sico:'accent', htxtd:.95, hbtns:'stack',
   cshape:'square', cgrid:'clean', cbooked:'strike', cmonths:2, cday:50, cnum:18, cband:20, ccolor:'main', week:0,
   canim:'house', cbg:'dark', cdur:2.4,
   rlay:'side', rcard:'tint', rtot:42,
@@ -960,6 +982,7 @@ window.LOOK_DEF = Object.assign({}, window.LOOK_BASE, {"main": "#254350", "accen
     const set = () => { const s = Math.min(screen.width, screen.height), l = Math.max(screen.width, screen.height), up = matchMedia('(orientation: portrait)').matches; m.content = s >= 744 && s < 900 && up && l < 1400 ? 'width=900' : was; }; set(); addEventListener('orientationchange', () => setTimeout(set, 60)); })();
   window.applyLook = function(cfg){
     const L = window.LOOK = Object.assign({}, window.LOOK_DEF, cfg || {});
+    if(L.sframe === 'double') L.sframe = 'main'; if(L.pframe === 'double') L.pframe = 'main';   // older saved versions had an orange line inside
     const v = (k, x) => R.style.setProperty(k, x);
     const accentOn = on(L.accent, L.deep);
     v('--canal', L.main); v('--canal-deep', L.deep); v('--deep-raw', L.deep); v('--accent2', L.accent); v('--accent-hover', mix(L.accent, '#000000', .1)); v('--on-accent', accentOn);
@@ -1063,7 +1086,8 @@ window.LOOK_DEF = Object.assign({}, window.LOOK_BASE, {"main": "#254350", "accen
 
   <section class="hero">
     <video class="hero-bg-video" id="heroBgVideo" autoplay muted loop playsinline preload="auto" poster="assets/photos/00-terrace.jpg">
-      <source src="assets/video/hero-loop.mp4" type="video/mp4">
+      <source media="(max-width:880px)" src="assets/video/hero-phone.mp4" type="video/mp4">
+      <source src="assets/video/hero-wide.mp4" type="video/mp4">
       <source src="assets/video/hero-bg.mp4" type="video/mp4">
     </video>
     <div class="hero-bg-overlay"></div>
@@ -3447,7 +3471,13 @@ loadLiveBookingData();
     R.classList.add('scrolled'); small = box(header).height;
     R.classList.toggle('scrolled', was); hold();
     R.style.setProperty('--hsmall', Math.floor(small / unit) + 'px');
-    R.style.setProperty('--fold', Math.ceil((box(probe).height - over) / unit * LOOK.hh / 100) + 2 + 'px');
+// iPhone Safari floats its bar over the page and shows the page under it: the film continues to the bottom edge of the screen.
+    const see = box(probe).height, tall = D.createElement('div'); tall.style.cssText = 'position:fixed;top:0;height:100lvh;visibility:hidden'; D.body.append(tall);
+    const phone = innerWidth <= 880 && innerHeight > innerWidth && matchMedia('(pointer: coarse)').matches;
+    const foot = phone ? Math.max(0, Math.min(200, Math.max(box(tall).height, /iPhone|iPod/.test(navigator.userAgent) ? screen.height - 44 : 0) - see)) : 0; tall.remove();
+    R.style.setProperty('--vh1', see / unit / 100 + 'px');
+    R.style.setProperty('--foot', Math.ceil(foot / unit) + 'px');
+    R.style.setProperty('--fold', Math.ceil(((see - over) * LOOK.hh / 100 + foot) / unit) + 2 + 'px');
     R.style.setProperty('--vpu', Math.floor(box(probe).height / unit - small / unit) + 'px');   // free height under the small header
     wide = innerWidth;
   }
